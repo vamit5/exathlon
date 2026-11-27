@@ -1737,6 +1737,7 @@ function ocrCands(word){const k=plKey(word);if(k.length<3)return null;
   if(/^(crveni|crvena|crvenih|red)$/.test(k)||lev(k,'crveni')<=1)return ['crveni'];if(/^(plavi|plava|plavih|blue)$/.test(k)||lev(k,'plavi')<=1)return ['plavi'];
   const tol=k.length>=7?2:k.length>=4?1:0,act=athList().filter(a=>a.status!=='Eliminisan');let best=99,c=[];
   for(const a of act)for(const pk of athParts(a)){const d=lev(k,pk);if(d<=tol){if(d<best){best=d;c=[a.id];}else if(d===best&&!c.includes(a.id))c.push(a.id);}}
+  if(c.length===1){const longer=act.find(a=>a.id!==c[0]&&athParts(a).some(pk=>pk.length>k.length+1&&pk.startsWith(k.slice(0,4))&&lev(k,pk.slice(0,k.length))<=0));if(longer&&best>0)return null;}
   return c.length?c:null;}
 function loadTess(){return window.Tesseract?Promise.resolve():new Promise((ok,no)=>{const sc=document.createElement('script');sc.src='https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';sc.onload=ok;sc.onerror=no;document.head.appendChild(sc);});}
 async function prepImg(file){const bmp=await createImageBitmap(file),sc=Math.min(3,Math.max(1,2000/bmp.width)),cv=document.createElement('canvas');cv.width=Math.round(bmp.width*sc);cv.height=Math.round(bmp.height*sc);
@@ -1820,7 +1821,7 @@ function aaCrop(r,inv,mode){const v=AA.vid,W=v.videoWidth,H=v.videoHeight,sx=r.x
   const c=document.createElement('canvas');c.width=Math.round(sw*sc);c.height=Math.round(sh*sc);const x=c.getContext('2d');x.drawImage(v,sx,sy,sw,sh,0,0,c.width,c.height);
   const im=x.getImageData(0,0,c.width,c.height),d=im.data;if(mode==='w'){for(let i=0;i<d.length;i+=4){const mx=Math.max(d[i],d[i+1],d[i+2]),mn=Math.min(d[i],d[i+1],d[i+2]);const t=(mn>(AA.wT||150)&&mx-mn<90)?0:255;d[i]=d[i+1]=d[i+2]=t;}x.putImageData(im,0,0);return c;}let sum=0;for(let i=0;i<d.length;i+=4){const l=.3*d[i]+.59*d[i+1]+.11*d[i+2];d[i]=l;sum+=l;}const avg=sum/(d.length/4);
   for(let i=0;i<d.length;i+=4){let v2=d[i]>avg?255:0;if(inv)v2=255-v2;d[i]=d[i+1]=d[i+2]=v2;}x.putImageData(im,0,0);return c;}
-function aaNames(text){const words=String(text||'').split(/[^A-Za-zČĆŽŠĐčćžšđ]+/).filter(w=>w.length>=3);const ids=[];for(let i=0;i<words.length;i++){let c=ocrCands(words[i]);if(!c)continue;
+function aaNames(text){const words=String(text||'').split(/[^A-Za-zČĆŽŠĐčćžšđ]+/).filter(w=>w.length>=2);const ids=[];for(let i=0;i<words.length;i++){if(words[i+1]){const j=ocrCands(words[i]+words[i+1]);if(j&&j.length===1&&plKey(words[i]+words[i+1]).length>=6){if(!ids.includes(j[0])&&!TEAM_ATH[j[0]])ids.push(j[0]);i++;continue;}}if(words[i].length<3)continue;let c=ocrCands(words[i]);if(!c)continue;
   if(c.length>1&&words[i+1]){const n=ocrCands(words[i+1]);if(n){const both=c.filter(x=>n.includes(x));if(both.length)c=both;}}if(c.length===1&&!ids.includes(c[0])&&!TEAM_ATH[c[0]])ids.push(c[0]);}return ids;}
 function aaNames2(text){let ids=aaNames(text);if(ids.length>=2)return ids;
   const flat=plKey(String(text||'').replace(/[^A-Za-zČĆŽŠĐčćžšđ]+/g,''));if(flat.length<6)return ids;const act=athList().filter(a=>a.status!=='Eliminisan'&&!TEAM_ATH[a.id]);const hits=[];
@@ -1851,12 +1852,30 @@ async function aaScore(m,src){src=src||'c';AA.sh=AA.sh||{};
       else aaLog('Rezultat se promenio '+prev.join(':')+' → '+key+' (nova igra ili greška čitanja) — samo pamtim.','');}}}
 }
 /* video u snimljenom tabu: odseci jednobojne trake sa strane (sivo/crno) */
-function aaVidBox(){const v=AA.vid;if(!v||!v.videoWidth)return null;const now=Date.now();if(AA.vb&&now-AA.vbT<4000)return AA.vb;
+/* gde je video u snimljenom tabu:
+   1) ako je video preko celog ekrana -> odseci jednobojne trake sa strane;
+   2) ako je stranica normalna (reklame, meni...) -> video je pravougaonik u kome se slika stalno menja */
+function aaMotion(){const v=AA.vid;if(!v||!v.videoWidth)return;const W=160,H=Math.max(2,Math.round(160*v.videoHeight/v.videoWidth));
+  const c=AA.mC||(AA.mC=document.createElement('canvas'));c.width=W;c.height=H;const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(v,0,0,W,H);const d=x.getImageData(0,0,W,H).data;
+  const L=new Float32Array(W*H);for(let i=0;i<W*H;i++)L[i]=(d[i*4]+d[i*4+1]+d[i*4+2])/3;
+  if(!AA.mA||AA.mA.length!==W*H){AA.mA=new Float32Array(W*H);AA.mN=0;AA.mW=W;AA.mH=H;}
+  if(AA.mP&&AA.mP.length===W*H){for(let i=0;i<W*H;i++)AA.mA[i]=AA.mA[i]*0.97+Math.abs(L[i]-AA.mP[i]);AA.mN++;}AA.mP=L;}
+function aaMotionBox(){if(!AA.mA||AA.mN<8)return null;const W=AA.mW,H=AA.mH,A=AA.mA;let mx=0;for(const a of A)if(a>mx)mx=a;if(mx<1)return null;const th=Math.max(2,mx*0.04);
+  const run=(arr,minFrac)=>{let b=null,cs=-1;for(let i=0;i<=arr.length;i++){if(i<arr.length&&arr[i]>=minFrac){if(cs<0)cs=i;}else if(cs>=0){if(!b||i-cs>b[1]-b[0])b=[cs,i];cs=-1;}}return b;};
+  const colF=[];for(let q=0;q<W;q++){let n=0;for(let y=0;y<H;y++)if(A[y*W+q]>th)n++;colF.push(n/H);}
+  const cr=run(colF,0.12);if(!cr)return null;const rowF=[];for(let y=0;y<H;y++){let n=0;for(let q=cr[0];q<cr[1];q++)if(A[y*W+q]>th)n++;rowF.push(n/(cr[1]-cr[0]));}
+  const rr=run(rowF,0.12);if(!rr)return null;let bx={x:cr[0]/W,y:rr[0]/H,w:(cr[1]-cr[0])/W,h:(rr[1]-rr[0])/H};
+  // video je 16:9 — ispravi visinu prema širini (pokreti ne pokrivaju uvek ivice)
+  const vw=bx.w*AA.vid.videoWidth,vh=vw*9/16,hf=vh/AA.vid.videoHeight;if(hf<=1){const cy=bx.y+bx.h/2;bx.y=Math.max(0,Math.min(1-hf,cy-hf/2));bx.h=hf;}
+  return bx.w*bx.h>0.04?bx:null;}
+function aaVidBox(){const v=AA.vid;if(!v||!v.videoWidth)return null;const now=Date.now();aaMotion();if(AA.vb&&now-AA.vbT<3000)return AA.vb;
   const W=200,H=Math.max(2,Math.round(200*v.videoHeight/v.videoWidth)),c=AA.vbC||(AA.vbC=document.createElement('canvas'));c.width=W;c.height=H;const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(v,0,0,W,H);const d=x.getImageData(0,0,W,H).data;
   const L=(i)=>.3*d[i]+.59*d[i+1]+.11*d[i+2];const sd=(arr)=>{const m=arr.reduce((a,b)=>a+b,0)/arr.length;return Math.sqrt(arr.reduce((a,b)=>a+(b-m)*(b-m),0)/arr.length);};
   const col=k=>{const a=[];for(let y=0;y<H;y++)a.push(L((y*W+k)*4));return sd(a);},row=k=>{const a=[];for(let q=0;q<W;q++)a.push(L((k*W+q)*4));return sd(a);};
   let l=0,r=W-1,t=0,b=H-1;while(l<W/3&&col(l)<5)l++;while(r>W*2/3&&col(r)<5)r--;while(t<H/3&&row(t)<5)t++;while(b>H*2/3&&row(b)<5)b--;
-  AA.vb={x:l/W,y:t/H,w:(r-l+1)/W,h:(b-t+1)/H};AA.vbT=now;return AA.vb;}
+  let box={x:l/W,y:t/H,w:(r-l+1)/W,h:(b-t+1)/H};
+  const mb=aaMotionBox();if(mb&&box.w*box.h>0.95&&mb.w*mb.h<0.7)box=mb;   // normalna stranica: uzmi deo koji se kreće
+  AA.vb=box;AA.vbT=now;return AA.vb;}
 function aaReg(fx,fy,fw,fh){const b=aaVidBox()||{x:0,y:0,w:1,h:1};return {x:b.x+fx*b.w,y:b.y+fy*b.h,w:fw*b.w,h:fh*b.h};}
 function aaUpdRegs(){AA.rN=aaReg(.04,.70,.92,.23);AA.rS=aaReg(.03,.09,.18,.10);}
 const aaR=(a,b,c,d)=>aaReg(a,b,c-a,d-b);
@@ -1880,19 +1899,75 @@ async function aaTickN(){if(!AA.run||AA.bN||!AA.vid||!AA.vid.videoWidth)return;A
   /* 2) ekran IME VS IME */
   const wN=await aaWorker('n');const t=(await wN.recognize(aaCrop(AA.rN,false,'w'))).data.text||'';AA.rawN=t.replace(/\s+/g,' ').trim().slice(0,80);
   let ids=[];const up=t.toUpperCase();const vs=up.match(/(^|[^A-Z])V\s?[S5$]([^A-Z]|$)/);
-  const pan=aaCol(aaR(.08,.18,.15,.42),'r')>.4&&aaCol(aaR(.86,.18,.92,.42),'b')>.4;
+  const cL=aaR(.06,.18,.14,.42),cR=aaR(.86,.18,.94,.42);const pan=aaCol(cL,'r')>.4&&aaCol(cR,'b')>.4;const pan2=pan||((aaCol(cL,'r')>.4||aaCol(cL,'b')>.4)&&(aaCol(cR,'r')>.4||aaCol(cR,'b')>.4));
   if(vs){const k=vs.index+vs[0].indexOf('V');const a=aaNames2(t.slice(0,k)),b=aaNames2(t.slice(k+2)).filter(x=>!a.length||x!==a[a.length-1]);if(a.length&&b.length)ids=[a[a.length-1],b[0]];}
-  if(ids.length<2&&pan){const n2=aaNames2(t);if(n2.length===2)ids=n2;}
-  if(ids.length<2&&(pan||vs)){for(const th of [185,115]){AA.wT=th;const t2=(await wN.recognize(aaCrop(AA.rN,false,'w'))).data.text||'';AA.wT=150;
+  if(ids.length<2&&pan2){const n2=aaNames2(t);if(n2.length===2)ids=n2;}
+  if(ids.length<2&&(pan2||vs)){for(const th of [185,115]){AA.wT=th;const t2=(await wN.recognize(aaCrop(AA.rN,false,'w'))).data.text||'';AA.wT=150;
       const up2=t2.toUpperCase(),v2=up2.match(/(^|[^A-Z])V\s?[S5$]([^A-Z]|$)/);if(v2){const k=v2.index+v2[0].indexOf('V');const a=aaNames2(t2.slice(0,k)),b=aaNames2(t2.slice(k+2)).filter(x=>!a.length||x!==a[a.length-1]);if(a.length&&b.length){ids=[a[a.length-1],b[0]];break;}}
-      const n3=aaNames2(t2);if(n3.length===2&&(pan||v2)){ids=n3;break;}}
+      const n3=aaNames2(t2);if(n3.length===2&&(pan2||v2)){ids=n3;break;}}
+    if(ids.length<2){const wH=await aaWorker('bl2','ABCDEFGHIJKLMNOPRSTUVZ');const hb=AA.rN;const one=async(r)=>{for(const off of [0,-30,30]){AA.wOff=off;const sc=Math.max(1,Math.min(5,90/(r.h*AA.vid.videoHeight*0.5)));const tx=((await wH.recognize(aaCropS(r,sc))).data.text||'').trim();let i=aaNames2(tx);if(i.length!==1)i=aaBarName(tx);if(i.length===1){AA.wOff=0;return i[0];}}AA.wOff=0;return null;};
+      const a=await one({x:hb.x,y:hb.y+hb.h*0.25,w:hb.w*0.44,h:hb.h*0.6}),b=await one({x:hb.x+hb.w*0.56,y:hb.y+hb.h*0.25,w:hb.w*0.44,h:hb.h*0.6});if(a&&b&&a!==b)ids=[a,b];}
     aaD('imena',{ok:ids.length>=2,ids:ids.join(','),txt:t.replace(/\s+/g,' ').slice(0,60),pan});if(ids.length<2)aaD('imena-slika',{f:await aaShot('imena')});}
   AA.lastN.ids=ids;aaShow();
   if(ids.length>=2){const [a,b]=ids;const key=[a,b].sort().join('|');const od=aaOpenDuel();const already=od&&[od.a,od.b].sort().join('|')===key;
-    if(!already&&(key!==AA.lastPair||Date.now()-(AA.lastPairT||0)>240000)){AA.lastPair=key;AA.lastPairT=Date.now();S.PLAN.push({t:'duel',a,b,done:false});await planPublish(S.PLAN.length-1);aaLog('▶ Pokrenut duel: <b>'+esc(side(a).name)+' – '+esc(side(b).name)+'</b>','ok');aaD('duel',{a,b});}}
+    const ld=AA.lastDuelId&&S.DUELS.find(d=>d.id===AA.lastDuelId);
+    if(!already&&ld&&!ld.pobednik&&Date.now()-(AA.lastPairT||0)<120000&&key!==AA.lastPair&&([a,b].includes(ld.a)||[a,b].includes(ld.b))){
+      const keep=[a,b].includes(ld.a)?'a':'b',other=keep==='a'?'b':'a',nw=[a,b].find(x=>x!==ld[keep]);
+      if(nw&&nw!==ld[other]){const old=ld[other];const {error}=await S.sb.from('duels').update({[other]:nw}).eq('id',ld.id);if(!error){ld[other]=nw;AA.lastPair=key;renderAll();renderAdmin();aaLog('✎ Ispravljen duel: <b>'+esc(side(old).name)+'</b> → <b>'+esc(side(nw).name)+'</b>','ok');aaD('ispravka',{old,nw});}}}
+    else if(!already&&(key!==AA.lastPair||Date.now()-(AA.lastPairT||0)>240000)){AA.lastPair=key;AA.lastPairT=Date.now();S.PLAN.push({t:'duel',a,b,done:false});await planPublish(S.PLAN.length-1);AA.lastDuelId=(aaOpenDuel()||{}).id;aaLog('▶ Pokrenut duel: <b>'+esc(side(a).name)+' – '+esc(side(b).name)+'</b>','ok');aaD('duel',{a,b});}}
 
 }catch(e){console.warn(e);$('#aaRead').textContent='Greška čitanja imena: '+(e.message||e);}finally{AA.bN=false;}}
 /* 3) rezultat gore levo: CRVENI | PLAVI natpisi, ispod cifre */
+/* 4) INDIVIDUALNI DEO: traka dole sa slikama, brojem poena i imenom svakog takmičara (npr. 3 NEVENA · 3 IVA · 2 MAJA).
+   Kad jednom takmičaru broj poraste za 1, on je pobedio duel. */
+function aaBarTiles(){const v=AA.vid,W=v.videoWidth,H=v.videoHeight,r=aaR(.02,.80,.98,.975);const cw=1200,ch=Math.round(cw*(r.h*H)/(r.w*W));
+  const c=AA.bcC||(AA.bcC=document.createElement('canvas'));c.width=cw;c.height=ch;const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(v,r.x*W,r.y*H,r.w*W,r.h*H,0,0,cw,ch);const d=x.getImageData(0,0,cw,ch).data;
+  const col=(i)=>{const R=d[i],G=d[i+1],B=d[i+2];return (B>70&&B>R*1.35&&B>G*1.15)||(R>65&&R>G*1.8&&R>B*1.6);};
+  // redovi gde je široka obojena traka (plavo/crveno) = red sa imenima
+  let best=null,cur=null;for(let y=Math.floor(ch*0.3);y<ch;y++){let n=0;for(let q=0;q<cw;q+=3)if(col((y*cw+q)*4))n++;const f=n/(cw/3);if(f>0.2){if(cur&&cur.end>=y-2)cur.end=y;else cur={s:y,end:y};if(!best||cur.end-cur.s>best.end-best.s)best={...cur};}}
+  if(!best||best.end-best.s<4)return null;const ny0=best.s,ny1=best.end,nh=ny1-ny0+1,ym=Math.round((ny0+ny1)/2);
+  const tiles=[];let on=false,x0=0;for(let q=0;q<=cw;q++){const cc=q<cw&&(col((ym*cw+q)*4)||col(((ym-1)*cw+q)*4));if(cc&&!on){on=true;x0=q;}else if(!cc&&on){on=false;if(q-x0>cw*0.05)tiles.push([x0,q]);}}
+  if(tiles.length<2)return null;
+  const toV=(px,py,pw,phh)=>({x:r.x+px/cw*r.w,y:r.y+py/ch*r.h,w:pw/cw*r.w,h:phh/ch*r.h});
+  return tiles.map(([a,b])=>({name:toV(a+(b-a)*0.05,ny0+nh*0.38,(b-a)*0.9,nh*0.6),dig:toV(a+(b-a)*0.32,Math.max(0,ny0-nh*0.32),(b-a)*0.36,nh*0.64),cx:Math.round((a+b)/2/cw*100)}));}
+/* ime sa table: tanka slova (I, J, L) se često izgube na malom ekranu, pa poredimo i bez njih */
+function aaBarName(txt,fem){const t=plKey(String(txt||'').replace(/[^A-Za-zČĆŽŠĐčćžšđ]/g,''));if(t.length<2)return [];const sk=x=>x.replace(/[ijl1t]/g,'');const st=sk(t);
+  const act=athList().filter(a=>a.status!=='Eliminisan'&&!TEAM_ATH[a.id]&&a.name&&(fem===undefined||!!a.female===fem));let best=99,ids=[];
+  for(const a of act)for(const pk of athParts(a)){const d=Math.min(lev(t,pk),lev(st,sk(pk))*1.01);if(d<best-0.001){best=d;ids=[a.id];}else if(Math.abs(d-best)<0.001&&!ids.includes(a.id))ids.push(a.id);}
+  const lim=t.length<=3?1:Math.max(1,Math.floor(t.length*0.34));return best<=lim&&ids.length===1?ids:[];}
+function aaCropS(r,sc){const v=AA.vid,W=v.videoWidth,H=v.videoHeight,c=document.createElement('canvas');c.width=Math.max(8,Math.round(r.w*W*sc));c.height=Math.max(8,Math.round(r.h*H*sc));const x=c.getContext('2d',{willReadFrequently:true});x.imageSmoothingQuality='high';x.drawImage(v,r.x*W,r.y*H,r.w*W,r.h*H,0,0,c.width,c.height);
+  const im=x.getImageData(0,0,c.width,c.height),d=im.data,n=d.length/4,L=new Float32Array(n),hist=new Array(256).fill(0);
+  for(let i=0;i<n;i++){const R=d[i*4],G=d[i*4+1],B=d[i*4+2];const l=Math.min(R,G,B)*0.6+(R+G+B)/3*0.4;L[i]=l;hist[l|0]++;}
+  let sum=0;for(let i=0;i<256;i++)sum+=i*hist[i];let sB=0,wB=0,best=0,th=128;for(let i=0;i<256;i++){wB+=hist[i];if(!wB)continue;const wF=n-wB;if(!wF)break;sB+=i*hist[i];const mB=sB/wB,mF=(sum-sB)/wF,v=wB*wF*(mB-mF)*(mB-mF);if(v>best){best=v;th=i;}}
+  th+=(AA.wOff||0);for(let i=0;i<n;i++){const t=L[i]>th?0:255;d[i*4]=d[i*4+1]=d[i*4+2]=t;}x.putImageData(im,0,0);
+  const P=Math.round(c.height*0.35),o=document.createElement('canvas');o.width=c.width+2*P;o.height=c.height+2*P;const ox=o.getContext('2d');ox.fillStyle='#fff';ox.fillRect(0,0,o.width,o.height);ox.drawImage(c,P,P);return o;}
+async function aaTickB(){if(!AA.run||AA.bB||!AA.vid||!AA.vid.videoWidth)return;AA.bB=true;try{
+  const T=aaBarTiles();if(!T){return;}
+  const fem=(()=>{const v=Object.values(AA.tn||{}).map(o=>Object.entries(o).sort((a,b)=>b[1]-a[1])[0]).filter(Boolean).map(e=>!!(S.ATH[e[0]]||athList().find(a=>a.id===e[0])||{}).female);if(v.length<2)return undefined;const f=v.filter(Boolean).length;return f>=v.length*0.7?true:f<=v.length*0.3?false:undefined;})();
+  const wL=await aaWorker('bl2','ABCDEFGHIJKLMNOPRSTUVZ'),wD=await aaWorker('bd1','0123456789');if(!AA.bdP){await wD.setParameters({tessedit_pageseg_mode:'8'});AA.bdP=1;}const map={};let seen=0;
+  for(const t of T){const sc=Math.max(1,Math.min(8,90/(t.name.h*AA.vid.videoHeight))),sd=Math.max(1,Math.min(8,80/(t.dig.h*AA.vid.videoHeight)));
+    let nm='';for(const th of [0,-25]){AA.wOff=th;nm=((await wL.recognize(aaCropS(t.name,sc))).data.text||'').trim();if(aaNames2(nm).length===1||aaBarName(nm).length===1)break;}
+    AA.tn=AA.tn||{};let ids=aaNames2(nm).filter(i=>fem===undefined||!!(athList().find(a=>a.id===i)||{}).female===fem);if(ids.length!==1)ids=aaBarName(nm,fem);const kx=Object.keys(AA.tn).find(k=>Math.abs(k-t.cx)<=1);
+    if(ids.length===1){const k=kx||t.cx;AA.tn[k]=AA.tn[k]||{};AA.tn[k][ids[0]]=(AA.tn[k][ids[0]]||0)+1;}
+    const votes=AA.tn[kx||t.cx]||{};const top=Object.entries(votes).filter(e=>fem===undefined||!!(athList().find(a=>a.id===e[0])||{}).female===fem).sort((a,b)=>b[1]-a[1])[0];ids=top?[top[0]]:['#'+t.cx];seen++;
+    let z=null;for(const th of [0,-25,25]){AA.wOff=th;const q=((await wD.recognize(aaCropS(t.dig,sd))).data.text||'').replace(/\D/g,'');if(q.length>=1&&q.length<=2&&+q<=30){z=+q;break;}}
+    AA.wOff=0;if(z!==null)map[ids[0]]=z;}
+  if(Object.keys(map).length<2)return;
+  AA.rawN='traka: '+Object.entries(map).map(([k,v])=>(k[0]==='#'?'?':side(k).name)+' '+v).join(' · ');aaShow();await aaBarScore(map);
+}catch(e){console.warn(e);}finally{AA.wT=150;AA.bB=false;}}
+async function aaBarScore(map){const key=JSON.stringify(Object.keys(map).sort().map(k=>[k,map[k]]));AA.bh=(AA.bh||[]).concat(key).slice(-3);
+  if(AA.bh.length<2||AA.bh[AA.bh.length-2]!==key)return;   // isto očitavanje 2 puta zaredom
+  if(!AA.bar){AA.bar={...map};aaLog('Vidim tablu poena: <b>'+esc(Object.entries(map).map(([k,v])=>(k[0]==='#'?'?':side(k).name)+' '+v).join(', '))+'</b> — pratim promene.','');return;}
+  const up=[],bad=[];for(const k in map){if(!(k in AA.bar))continue;const dlt=map[k]-AA.bar[k];if(dlt===1)up.push(k);else if(dlt!==0)bad.push(k);}
+  for(const k in map)AA.bar[k]=map[k];
+  if(bad.length||up.length>1){aaLog('Tabla poena se promenila više odjednom — samo pamtim novo stanje.','');return;}
+  if(up.length!==1)return;let id=up[0];
+  if(id[0]==='#'){const named=new Set(Object.keys(map).filter(k=>k[0]!=='#'));const lim0=new Date(Date.now()-30*60000).toISOString();
+    const cand=[...new Set(S.DUELS.filter(x=>!x.pobednik&&!isSolo(x)&&!isMulti(x)&&(x.created_at||'')>=lim0).flatMap(x=>[x.a,x.b]).filter(i=>!named.has(i)))];
+    if(cand.length!==1){aaLog('Poen na tabli za takmičara čije ime ne mogu da pročitam — označi ručno.','err');return;}id=cand[0];}
+  const lim=new Date(Date.now()-30*60000).toISOString();const d=S.DUELS.filter(x=>!x.pobednik&&!isSolo(x)&&!isMulti(x)&&(x.a===id||x.b===id)&&(x.created_at||'')>=lim).sort((a,b)=>(a.created_at||'').localeCompare(b.created_at||''))[0];
+  if(!d){aaLog('Poen za <b>'+esc(side(id).name)+'</b>, ali nema otvorenog duela sa njom/njim.','err');aaD('traka-bez-duela',{id});return;}
+  const sd=d.a===id?'a':'b';await adminAct(vFake(d,'win',sd));aaLog('🏆 Pobednik: <b>'+esc(side(id).name)+'</b> (tabla poena)','ok');aaD('pobednik',{who:side(id).name,src:'traka'});}
 async function aaTickS(){if(!AA.run||AA.bS||!AA.vid||!AA.vid.videoWidth)return;AA.bS=true;try{aaUpdRegs();let m=null;
   const cr=aaCol(aaR(.06,.108,.105,.128),'r'),cb=aaCol(aaR(.125,.108,.175,.128),'b');
   if(cr>.3&&cb>.3){const a=await aaDig(aaR(.061,.133,.097,.178)),b=await aaDig(aaR(.141,.133,.176,.178));if(a!==null&&b!==null)m=aaLR(a,b);else{aaD('cosak',{a,b});aaD('cosak-slika',{f:await aaShot('cosak')});}}
@@ -1900,10 +1975,10 @@ async function aaTickS(){if(!AA.run||AA.bS||!AA.vid||!AA.vid.videoWidth)return;A
 }catch(e){console.warn(e);$('#aaRead').textContent='Greška čitanja rezultata: '+(e.message||e);}finally{AA.bS=false;}}
 async function aaTick(){aaTickN();aaTickS();}
 function aaUi(){const b=$('#aaGo');b.textContent=AA.run?'⏸ ZAUSTAVI PRAĆENJE':'▶ POKRENI PRAĆENJE';b.disabled=!AA.stream;}
-$('#aaGo').onclick=async()=>{AA.run=!AA.run;aaUi();if(AA.run){aaLog('Pratim prenos… prvo učitavam čitač (10–20 sekundi samo prvi put).','');$('#aaRead').textContent='Učitavam čitač…';AA.score=null;AA.sh={};AA.alt=null;AA.nameHist=[];aaTimer(true);}else aaTimer(false);};
+$('#aaGo').onclick=async()=>{AA.run=!AA.run;aaUi();if(AA.run){aaLog('Pratim prenos… prvo učitavam čitač (10–20 sekundi samo prvi put).','');$('#aaRead').textContent='Učitavam čitač…';AA.score=null;AA.sh={};AA.alt=null;AA.mA=null;AA.mP=null;AA.vb=null;AA.bar=null;AA.bh=[];AA.tn={};AA.nameHist=[];aaTimer(true);}else aaTimer(false);};
 /* tajmer u Web Workeru: radi i kad je tab u pozadini (Chrome tada usporava obične tajmere) */
 function aaTimer(on){try{AA.wkT&&AA.wkT.terminate();}catch(e){}AA.wkT=null;if(!on)return;
-  const src='let n=0;setInterval(()=>{n++;postMessage(n)},450);';AA.wkT=new Worker(URL.createObjectURL(new Blob([src],{type:'text/javascript'})));AA.wkT.onmessage=e=>{aaTickN();if(e.data%2===0)aaTickS();};}
+  const src='let n=0;setInterval(()=>{n++;postMessage(n)},450);';AA.wkT=new Worker(URL.createObjectURL(new Blob([src],{type:'text/javascript'})));AA.wkT.onmessage=e=>{aaTickN();if(e.data%2===0)aaTickS();else aaTickB();};}
 function curEvents(){const open=S.DUELS.filter(d=>!d.pobednik);
   const rk=d=>d.uzivo?0:!isLocked(d)?1:2,ct=d=>Date.parse(d.created_at||d.pocetak)||0;
   return open.filter(d=>d.uzivo||isLocked(d)||(d.rucno&&!isLocked(d))).sort((a,b)=>rk(a)-rk(b)||(rk(a)===2?startOf(b)-startOf(a):ct(b)-ct(a)));}
