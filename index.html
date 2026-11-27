@@ -1942,7 +1942,7 @@ function aaCropS(r,sc){const v=AA.vid,W=v.videoWidth,H=v.videoHeight,c=document.
   th+=(AA.wOff||0);for(let i=0;i<n;i++){const t=L[i]>th?0:255;d[i*4]=d[i*4+1]=d[i*4+2]=t;}x.putImageData(im,0,0);
   const P=Math.round(c.height*0.35),o=document.createElement('canvas');o.width=c.width+2*P;o.height=c.height+2*P;const ox=o.getContext('2d');ox.fillStyle='#fff';ox.fillRect(0,0,o.width,o.height);ox.drawImage(c,P,P);return o;}
 async function aaTickB(){if(!AA.run||AA.bB||!AA.vid||!AA.vid.videoWidth)return;AA.bB=true;try{
-  const T=aaBarTiles();if(!T){return;}
+  const T=aaBarTiles();if(!T){return;}if(AA.tnN!==T.length){AA.tn={};AA.tnN=T.length;}
   const fem=(()=>{const v=Object.values(AA.tn||{}).map(o=>Object.entries(o).sort((a,b)=>b[1]-a[1])[0]).filter(Boolean).map(e=>!!(S.ATH[e[0]]||athList().find(a=>a.id===e[0])||{}).female);if(v.length<2)return undefined;const f=v.filter(Boolean).length;return f>=v.length*0.7?true:f<=v.length*0.3?false:undefined;})();
   const wL=await aaWorker('bl2','ABCDEFGHIJKLMNOPRSTUVZ'),wD=await aaWorker('bd1','0123456789');if(!AA.bdP){await wD.setParameters({tessedit_pageseg_mode:'8'});AA.bdP=1;}const map={};let seen=0;
   for(const t of T){const sc=Math.max(1,Math.min(8,90/(t.name.h*AA.vid.videoHeight))),sd=Math.max(1,Math.min(8,80/(t.dig.h*AA.vid.videoHeight)));
@@ -1958,16 +1958,23 @@ async function aaTickB(){if(!AA.run||AA.bB||!AA.vid||!AA.vid.videoWidth)return;A
 async function aaBarScore(map){const key=JSON.stringify(Object.keys(map).sort().map(k=>[k,map[k]]));AA.bh=(AA.bh||[]).concat(key).slice(-3);
   if(AA.bh.length<2||AA.bh[AA.bh.length-2]!==key)return;   // isto očitavanje 2 puta zaredom
   if(!AA.bar){AA.bar={...map};aaLog('Vidim tablu poena: <b>'+esc(Object.entries(map).map(([k,v])=>(k[0]==='#'?'?':side(k).name)+' '+v).join(', '))+'</b> — pratim promene.','');return;}
-  const up=[],bad=[];for(const k in map){if(!(k in AA.bar))continue;const dlt=map[k]-AA.bar[k];if(dlt===1)up.push(k);else if(dlt!==0)bad.push(k);}
-  for(const k in map)AA.bar[k]=map[k];
-  if(bad.length||up.length>1){aaLog('Tabla poena se promenila više odjednom — samo pamtim novo stanje.','');return;}
-  if(up.length!==1)return;let id=up[0];
-  if(id[0]==='#'){const named=new Set(Object.keys(map).filter(k=>k[0]!=='#'));const lim0=new Date(Date.now()-30*60000).toISOString();
-    const cand=[...new Set(S.DUELS.filter(x=>!x.pobednik&&!isSolo(x)&&!isMulti(x)&&(x.created_at||'')>=lim0).flatMap(x=>[x.a,x.b]).filter(i=>!named.has(i)))];
-    if(cand.length!==1){aaLog('Poen na tabli za takmičara čije ime ne mogu da pročitam — označi ručno.','err');return;}id=cand[0];}
-  const lim=new Date(Date.now()-30*60000).toISOString();const d=S.DUELS.filter(x=>!x.pobednik&&!isSolo(x)&&!isMulti(x)&&(x.a===id||x.b===id)&&(x.created_at||'')>=lim).sort((a,b)=>(a.created_at||'').localeCompare(b.created_at||''))[0];
-  if(!d){aaLog('Poen za <b>'+esc(side(id).name)+'</b>, ali nema otvorenog duela sa njom/njim.','err');aaD('traka-bez-duela',{id});return;}
-  const sd=d.a===id?'a':'b';await adminAct(vFake(d,'win',sd));aaLog('🏆 Pobednik: <b>'+esc(side(id).name)+'</b> (tabla poena)','ok');aaD('pobednik',{who:side(id).name,src:'traka'});}
+  // U individualnom delu broj na tabli PADA poraženom (3→2→1→0, sa 0 nestaje sa table). Podržan je i rast pobedniku.
+  const up=[],down=[],bad=[];for(const k in map){if(!(k in AA.bar))continue;const dlt=map[k]-AA.bar[k];if(dlt===1)up.push(k);else if(dlt===-1)down.push(k);else if(dlt!==0)bad.push(k);}
+  const named=Object.keys(AA.bar).filter(k=>k[0]!=='#');const gone=named.filter(k=>!(k in map)&&AA.bar[k]<=1&&Object.keys(map).length===Object.keys(AA.bar).length-1);
+  const prevBar=AA.bar;AA.bar={...map};
+  const lim=new Date(Date.now()-30*60000).toISOString();const openD=S.DUELS.filter(x=>!x.pobednik&&!isSolo(x)&&!isMulti(x)&&(x.created_at||'')>=lim).sort((a,b)=>(a.created_at||'').localeCompare(b.created_at||''));
+  const pick=id=>{if(id[0]!=='#')return id;const nm=new Set(Object.keys(map).concat(Object.keys(prevBar)).filter(k=>k[0]!=='#'));const c=[...new Set(openD.flatMap(x=>[x.a,x.b]).filter(i=>!nm.has(i)))];return c.length===1?c[0]:null;};
+  let winner=null,loser=null;
+  if(!bad.length&&up.length===1&&!down.length&&!gone.length)winner=pick(up[0]);
+  else if(!bad.length&&down.length===1&&!up.length&&!gone.length)loser=pick(down[0]);
+  else if(!bad.length&&!up.length&&!down.length&&gone.length===1)loser=gone[0];
+  else if(bad.length||up.length+down.length+gone.length>1){aaLog('Tabla poena se promenila više odjednom — samo pamtim novo stanje.','');return;}
+  else return;
+  if(!winner&&!loser){aaLog('Promena na tabli za takmičara čije ime ne mogu da pročitam — označi ručno.','err');return;}
+  const who=winner||loser;const d=openD.find(x=>x.a===who||x.b===who);
+  if(!d){aaLog((winner?'Poen za ':'Izgubila/o je ')+'<b>'+esc(side(who).name)+'</b>, ali nema otvorenog duela sa njom/njim.','err');aaD('traka-bez-duela',{who});return;}
+  const sd=winner?(d.a===winner?'a':'b'):(d.a===loser?'b':'a');const wname=side(sd==='a'?d.a:d.b).name;
+  await adminAct(vFake(d,'win',sd));aaLog('🏆 Pobednik: <b>'+esc(wname)+'</b> (tabla: '+(loser?esc(side(loser).name)+' izgubila/o':'poen')+')','ok');aaD('pobednik',{who:wname,src:'traka'});}
 async function aaTickS(){if(!AA.run||AA.bS||!AA.vid||!AA.vid.videoWidth)return;AA.bS=true;try{aaUpdRegs();let m=null;
   const cr=aaCol(aaR(.06,.108,.105,.128),'r'),cb=aaCol(aaR(.125,.108,.175,.128),'b');
   if(cr>.3&&cb>.3){const a=await aaDig(aaR(.061,.133,.097,.178)),b=await aaDig(aaR(.141,.133,.176,.178));if(a!==null&&b!==null)m=aaLR(a,b);else{aaD('cosak',{a,b});aaD('cosak-slika',{f:await aaShot('cosak')});}}
